@@ -19,6 +19,7 @@ import { analyzeConcreteFooting } from './concrete_engine.js';
 import { analyzeRetainingWall } from './retaining_engine.js';
 import { TIMBER_SPECIES, TIMBER_MEMBERS, TIMBER_CUSTOM_SIZE_VALUE, TIMBER_FAMILY_SPECIES_CATEGORIES, analyzeTimberBeam, findLightestTimberBeam } from './timber_engine.js';
 import { analyzeTimberTruss, renderTrussDiagram } from './truss_engine.js';
+import { WOOD_COLUMN_FAMILIES, WOOD_COLUMN_SIZES, WOOD_COLUMN_PLY_RANGE, gradesForWoodColumn, analyzeWoodColumn, findLightestWoodColumn } from './wood_column_engine.js';
 import { analyzeBracedWall, renderBracedWallDiagram } from './braced_wall_engine.js';
 import { StructuralDiagramRenderer } from './diagram_renderer.js';
 
@@ -350,6 +351,17 @@ class StructuralApp {
           { title: "Anchor Rods (#, Dia, Grade)", units: "Count / Dia / Grade", desc: "Quantity, diameter, and steel specification of anchor bolts embedded in concrete foundation.", example: "(4) 3/4 in diameter F1554 Grade 36 or Grade 55 anchor rods." }
         ];
 
+      case 'wood-column':
+        return [
+          { title: "Column Type & Size", units: "Nominal Size", desc: "Solid sawn post, built-up 2x plies, multi-ply LVL, Parallam PSL or glulam. 4x posts use dimension-lumber values (NDS Table 4A with size factor CF); 5x5 and larger use Posts & Timbers values (Table 4D).", example: "6x6 DF-L No. 2 deck post; (3) 2x6 nailed built-up post under a header." },
+          { title: "Built-Up Ply Fastening (Kf)", units: "Nailed / Bolted", desc: "NDS 15.3: built-up columns get Kf = 0.6 nailed or 0.75 bolted, applied to buckling perpendicular to the ply faces (where plies can slip). Nailing/bolting must follow NDS 15.3.3 / 15.3.4 patterns. For LVL plies the same method is applied; confirm fastening with the LVL manufacturer.", example: "(3) 2x6 SPF No. 2, nailed per NDS 15.3.3." },
+          { title: "Unbraced Height (L) & Weak-Axis Bracing", units: "Feet (ft)", desc: "Height between lateral supports. Use the weak-axis field when the thin direction is braced closer (e.g. posts inside a sheathed wall).", example: "8 ft post; weak axis braced at 4 ft by blocking." },
+          { title: "End Fixity (Ke)", units: "Ratio", desc: "Effective length factor (NDS Appendix G recommended design values).", example: "1.0 pinned top & bottom (typical post); 2.1 for a flagpole/cantilever post." },
+          { title: "Load Duration (CD)", units: "Factor", desc: "Use the factor for the shortest-duration load in the combination (NDS 2.3.2).", example: "1.0 floor live; 1.15 snow; 1.6 wind." },
+          { title: "Wet Service (CM)", units: "On / Off", desc: "Exterior or wet locations (MC > 19%). Dimension lumber Fc x 0.8 (if Fc x CF > 750 psi), Emin x 0.9; timbers Fc x 0.91; glulam Fc x 0.73, E x 0.833. Southern Pine timber values already cover wet service. LVL and untreated PSL are dry-use only.", example: "Exterior deck post: check Wet Service." },
+          { title: "Dead / Live Axial Loads", units: "Kips (k)", desc: "Service loads on top of the post. Linking a beam reaction (R1/R2) fills these in. Dead and live stay separate so the footing link and uplift (W - 0.6D) are right.", example: "P_D = 3.0 k, P_L = 6.0 k." }
+        ];
+
       case 'footing':
         return [
           { title: "Footing Pad Side 1 & Side 2 (B x L)", units: "Feet (ft)", desc: "Plan dimensions of rectangular or square concrete pad footing resting on soil.", example: "5.0 ft x 5.0 ft pad footing (25 sq. ft bearing area)." },
@@ -620,6 +632,7 @@ class StructuralApp {
     const moduleIcons = {
       'steel-beam': '🌉',
       'steel-column': '🏛️',
+      'wood-column': '🪵',
       'footing': '🧱',
       'retaining': '📐',
       'timber': '🪵',
@@ -630,6 +643,7 @@ class StructuralApp {
     const moduleLabels = {
       'steel-beam': 'Steel Beam',
       'steel-column': 'Steel Column',
+      'wood-column': 'Wood Column',
       'footing': 'Concrete Footing',
       'retaining': 'Retaining Wall',
       'timber': 'Timber Beam',
@@ -984,6 +998,7 @@ class StructuralApp {
   //
   // Scalar roles (one link drives a fixed set of DOM fields):
   //   'column-axial' -> sc-axial, sc-wind-uplift
+  //   'wood-column-axial' -> wc-pdead, wc-plive, wc-uplift
   //   'footing-load' -> cf-pdead, cf-plive, cf-puplift
   // Point-load role lives per-entry on the beam's point load array
   // (pointLoads / tbPointLoads), since a beam can have several.
@@ -991,6 +1006,7 @@ class StructuralApp {
 
   roleForModule(module) {
     if (module === 'steel-column') return 'column-axial';
+    if (module === 'wood-column') return 'wood-column-axial';
     if (module === 'footing') return 'footing-load';
     if (module === 'steel-beam' || module === 'timber') return 'point-load';
     return null;
@@ -998,6 +1014,7 @@ class StructuralApp {
 
   linkFieldIdsForRole(role) {
     if (role === 'column-axial') return ['sc-axial', 'sc-wind-uplift'];
+    if (role === 'wood-column-axial') return ['wc-pdead', 'wc-plive', 'wc-uplift'];
     if (role === 'footing-load') return ['cf-pdead', 'cf-plive', 'cf-puplift'];
     return [];
   }
@@ -1010,6 +1027,8 @@ class StructuralApp {
     if (!res) return null;
     if (sourceKey === 'axial') {
       if (res.P_applied === undefined) return null;
+      // Wood columns keep dead and live separate; steel columns carry one total.
+      if (res.P_dl !== undefined) return { dl: res.P_dl || 0, ll: res.P_ll || 0, uplift: res.P_net_tension_kips || 0 };
       return { dl: res.P_applied || 0, ll: 0, uplift: res.P_net_tension_kips || 0 };
     }
     if (res.reactions && res.reactions[sourceKey]) {
@@ -1034,6 +1053,10 @@ class StructuralApp {
       if (link.role === 'column-axial') {
         mem.data.sc_axial = val.dl.toFixed(1);
         mem.data.sc_wind_uplift = val.uplift.toFixed(1);
+      } else if (link.role === 'wood-column-axial') {
+        mem.data.wc_pdead = val.dl.toFixed(2);
+        mem.data.wc_plive = val.ll.toFixed(2);
+        mem.data.wc_uplift = val.uplift.toFixed(2);
       } else if (link.role === 'footing-load') {
         mem.data.cf_pdead = val.dl.toFixed(1);
         mem.data.cf_plive = val.ll.toFixed(1);
@@ -1067,11 +1090,14 @@ class StructuralApp {
 
   openAxialLinkPicker() {
     if (!this.lastResult || this.lastResult.P_applied === undefined) {
-      alert("⚠️ Please run a Steel Column calculation first to get its base reaction.");
+      alert("⚠️ Please run a column calculation first to get its base reaction.");
       return;
     }
     const res = this.lastResult;
-    this.openLinkPicker('axial', 'Column Axial Load', { dl: res.P_applied || 0, ll: 0, uplift: res.P_net_tension_kips || 0 });
+    const v = res.P_dl !== undefined
+      ? { dl: res.P_dl || 0, ll: res.P_ll || 0, uplift: res.P_net_tension_kips || 0 }
+      : { dl: res.P_applied || 0, ll: 0, uplift: res.P_net_tension_kips || 0 };
+    this.openLinkPicker('axial', 'Column Axial Load', v);
   }
 
   openLinkPicker(sourceKey, sourceLabel, vals) {
@@ -1090,6 +1116,7 @@ class StructuralApp {
     newGroup.label = 'Create New';
     [
       { value: 'new:steel-column', text: '+ New Steel Column' },
+      { value: 'new:wood-column', text: '+ New Wood Column / Post' },
       { value: 'new:footing', text: '+ New Footing' }
     ].forEach(o => {
       const opt = document.createElement('option');
@@ -1123,7 +1150,7 @@ class StructuralApp {
     const val = select.value;
     let role = null;
     if (val.startsWith('new:')) {
-      role = val === 'new:steel-column' ? 'column-axial' : 'footing-load';
+      role = this.roleForModule(val.slice('new:'.length));
     } else if (val.startsWith('existing:')) {
       const proj = this.projects[this.activeProjectId];
       const mem = proj.members[val.slice('existing:'.length)];
@@ -1143,10 +1170,11 @@ class StructuralApp {
     let role;
 
     if (val.startsWith('new:')) {
-      const kind = val.slice('new:'.length); // 'steel-column' | 'footing'
-      role = kind === 'steel-column' ? 'column-axial' : 'footing-load';
+      const kind = val.slice('new:'.length); // 'steel-column' | 'wood-column' | 'footing'
+      role = this.roleForModule(kind);
       const sourceMemName = proj.members[pending.sourceMemberId]?.name || 'Source';
-      const name = kind === 'steel-column' ? `Column for ${sourceMemName}` : `Footing for ${sourceMemName}`;
+      const name = kind === 'steel-column' ? `Column for ${sourceMemName}`
+        : kind === 'wood-column' ? `Post for ${sourceMemName}` : `Footing for ${sourceMemName}`;
       const memId = 'mem_' + Date.now();
       proj.members[memId] = { id: memId, name, module: kind, data: {} };
       targetMem = proj.members[memId];
@@ -1290,6 +1318,24 @@ class StructuralApp {
     if (data.sc_axial) document.getElementById('sc-axial').value = data.sc_axial;
     if (data.sc_wind_uplift) document.getElementById('sc-wind-uplift').value = data.sc_wind_uplift;
 
+    if (data.wc_family) document.getElementById('wc-family').value = data.wc_family;
+    this.updateWoodColumnSizes();
+    if (data.wc_size) document.getElementById('wc-size').value = data.wc_size;
+    this.updateWoodColumnControls();
+    if (data.wc_plies) document.getElementById('wc-plies').value = data.wc_plies;
+    if (data.wc_connection) document.getElementById('wc-connection').value = data.wc_connection;
+    if (data.wc_grade && Array.from(document.getElementById('wc-grade').options).some(o => o.value === data.wc_grade)) {
+      document.getElementById('wc-grade').value = data.wc_grade;
+    }
+    if (data.wc_length) document.getElementById('wc-length').value = data.wc_length;
+    if (data.wc_length_weak !== undefined) document.getElementById('wc-length-weak').value = data.wc_length_weak;
+    if (data.wc_k) document.getElementById('wc-k').value = data.wc_k;
+    if (data.wc_cd) document.getElementById('wc-cd').value = data.wc_cd;
+    if (data.wc_wet !== undefined) document.getElementById('wc-wet').checked = !!data.wc_wet;
+    if (data.wc_pdead !== undefined && data.wc_pdead !== '') document.getElementById('wc-pdead').value = data.wc_pdead;
+    if (data.wc_plive !== undefined && data.wc_plive !== '') document.getElementById('wc-plive').value = data.wc_plive;
+    if (data.wc_uplift !== undefined && data.wc_uplift !== '') document.getElementById('wc-uplift').value = data.wc_uplift;
+
     if (data.bp_width) document.getElementById('bp-width').value = data.bp_width;
     if (data.bp_length) document.getElementById('bp-length').value = data.bp_length;
     if (data.bp_thick) document.getElementById('bp-thick').value = data.bp_thick;
@@ -1383,6 +1429,19 @@ class StructuralApp {
       sc_shape: getVal('sc-shape'),
       sc_axial: getVal('sc-axial'),
       sc_wind_uplift: getVal('sc-wind-uplift'),
+      wc_family: getVal('wc-family'),
+      wc_size: getVal('wc-size'),
+      wc_plies: getVal('wc-plies'),
+      wc_connection: getVal('wc-connection'),
+      wc_grade: getVal('wc-grade'),
+      wc_length: getVal('wc-length'),
+      wc_length_weak: getVal('wc-length-weak'),
+      wc_k: getVal('wc-k'),
+      wc_cd: getVal('wc-cd'),
+      wc_wet: !!document.getElementById('wc-wet')?.checked,
+      wc_pdead: getVal('wc-pdead'),
+      wc_plive: getVal('wc-plive'),
+      wc_uplift: getVal('wc-uplift'),
       bp_width: getVal('bp-width'),
       bp_length: getVal('bp-length'),
       bp_thick: getVal('bp-thick'),
@@ -1470,6 +1529,87 @@ class StructuralApp {
     this.updateBeamShapes();
     this.updateColumnShapes();
     this.updateTimberMembers();
+    this.updateWoodColumnFamilies();
+  }
+
+  // ---------- WOOD COLUMN / POST SELECTS ----------
+  updateWoodColumnFamilies() {
+    const famSel = document.getElementById('wc-family');
+    if (!famSel) return;
+    famSel.innerHTML = '';
+    Object.entries(WOOD_COLUMN_FAMILIES).forEach(([key, label]) => {
+      const opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = label;
+      famSel.appendChild(opt);
+    });
+    famSel.value = 'post';
+    this.updateWoodColumnSizes();
+  }
+
+  updateWoodColumnSizes() {
+    const family = document.getElementById('wc-family')?.value || 'post';
+    const sizeSel = document.getElementById('wc-size');
+    if (!sizeSel) return;
+    const prev = sizeSel.value;
+    sizeSel.innerHTML = '';
+    WOOD_COLUMN_SIZES.filter(s => s.family === family).forEach(s => {
+      const opt = document.createElement('option');
+      opt.value = s.name;
+      opt.textContent = s.name;
+      sizeSel.appendChild(opt);
+    });
+    const label = document.getElementById('wc-size-label');
+    if (label) label.textContent = (family === 'builtup' || family === 'lvl') ? '2. Ply Size' : '2. Size';
+    if (Array.from(sizeSel.options).some(o => o.value === prev)) sizeSel.value = prev;
+    else if (family === 'post' && Array.from(sizeSel.options).some(o => o.value === '6x6')) sizeSel.value = '6x6';
+    else if (family === 'builtup') sizeSel.value = '2x6';
+    this.updateWoodColumnControls();
+  }
+
+  // Ply count / fastening visibility and the grade list (which depends on size).
+  updateWoodColumnControls() {
+    const family = document.getElementById('wc-family')?.value || 'post';
+    const sizeName = document.getElementById('wc-size')?.value;
+    const plyGroup = document.getElementById('wc-group-plies');
+    const connGroup = document.getElementById('wc-group-connection');
+    const pliesSel = document.getElementById('wc-plies');
+    const plyRange = WOOD_COLUMN_PLY_RANGE[family];
+
+    if (plyGroup) plyGroup.style.display = plyRange ? 'grid' : 'none';
+    if (connGroup) connGroup.style.display = family === 'builtup' ? 'block' : 'none';
+    if (pliesSel && plyRange) {
+      const prev = pliesSel.value;
+      pliesSel.innerHTML = '';
+      plyRange.forEach(n => {
+        const opt = document.createElement('option');
+        opt.value = String(n);
+        opt.textContent = `${n} Plies`;
+        pliesSel.appendChild(opt);
+      });
+      pliesSel.value = plyRange.map(String).includes(prev) ? prev : (plyRange.includes(3) ? '3' : String(plyRange[0]));
+    }
+
+    const gradeSel = document.getElementById('wc-grade');
+    if (!gradeSel) return;
+    const prevGrade = gradeSel.value;
+    gradeSel.innerHTML = '';
+    const grades = gradesForWoodColumn(family, sizeName);
+    grades.forEach(g => {
+      const opt = document.createElement('option');
+      opt.value = g.name;
+      opt.textContent = g.name;
+      gradeSel.appendChild(opt);
+    });
+    if (grades.some(g => g.name === prevGrade)) {
+      gradeSel.value = prevGrade;
+    } else {
+      // Keep the same species/grade when moving between 4x and 6x posts.
+      const base = (prevGrade || '').replace(/ \((P&T|Timbers)\)$/, '');
+      const match = grades.find(g => g.name.replace(/ \((P&T|Timbers)\)$/, '') === base);
+      const def = grades.find(g => g.name.startsWith('DF-L No. 2'));
+      gradeSel.value = (match || def || grades[0] || {}).name || '';
+    }
   }
 
   updateBeamShapes() {
@@ -1754,6 +1894,7 @@ class StructuralApp {
 
     document.getElementById('optiSteelBeamBtn')?.addEventListener('click', () => this.autoOptimizeSteelBeam());
     document.getElementById('optiSteelColBtn')?.addEventListener('click', () => this.autoOptimizeSteelColumn());
+    document.getElementById('optiWoodColBtn')?.addEventListener('click', () => this.autoOptimizeWoodColumn());
     document.getElementById('optiTimberBtn')?.addEventListener('click', () => this.autoOptimizeTimberBeam());
 
     document.getElementById('cf-rebar-mode')?.addEventListener('change', (e) => {
@@ -1779,6 +1920,18 @@ class StructuralApp {
     document.getElementById('sc-family')?.addEventListener('change', () => {
       this.updateColumnShapes();
       this.recalculate();
+    });
+
+    document.getElementById('wc-family')?.addEventListener('change', () => {
+      this.updateWoodColumnSizes();
+      this.recalculate();
+      this.autoSaveActiveProject();
+    });
+
+    document.getElementById('wc-size')?.addEventListener('change', () => {
+      this.updateWoodColumnControls();
+      this.recalculate();
+      this.autoSaveActiveProject();
     });
 
     document.getElementById('tb-family')?.addEventListener('change', () => {
@@ -1880,6 +2033,7 @@ class StructuralApp {
       'sb-trib-left', 'sb-trib-right', 'sb-dl-left', 'sb-dl-right', 'sb-ll-left', 'sb-ll-right', 'sb-wind-psf', 'sb-wind-plf',
       'sb-dl', 'sb-ll', 'sb-selfweight', 'sb-deflect-live', 'sb-deflect-total',
       'sc-shape', 'sc-length', 'sc-k', 'sc-axial', 'sc-wind-uplift',
+      'wc-plies', 'wc-connection', 'wc-grade', 'wc-length', 'wc-length-weak', 'wc-k', 'wc-cd', 'wc-wet', 'wc-pdead', 'wc-plive', 'wc-uplift',
       'bp-width', 'bp-length', 'bp-thick', 'bp-fy', 'ab-qty', 'ab-dia', 'ab-grade', 'ab-embed',
       'cf-pdead', 'cf-plive', 'cf-puplift', 'cf-width', 'cf-length', 'cf-thick', 'cf-col-w', 'cf-col-l', 'cf-qallow', 'cf-fc', 'cf-rebar-mode', 'cf-bar-size', 'cf-bar-spacing',
       'rw-condition', 'rw-brace-spacing', 'rw-height', 'rw-base', 'rw-density', 'rw-phi', 'rw-surcharge',
@@ -2060,6 +2214,41 @@ class StructuralApp {
     }
   }
 
+  readWoodColumnInputs() {
+    const num = (id, d) => { const v = parseFloat(document.getElementById(id)?.value); return isNaN(v) ? d : v; };
+    return {
+      family: document.getElementById('wc-family')?.value || 'post',
+      sizeName: document.getElementById('wc-size')?.value,
+      numPlies: parseInt(document.getElementById('wc-plies')?.value) || 3,
+      connection: document.getElementById('wc-connection')?.value || 'nailed',
+      gradeName: document.getElementById('wc-grade')?.value,
+      L_ft: num('wc-length', 8),
+      Lweak_ft: num('wc-length-weak', 0),
+      K: num('wc-k', 1.0),
+      CD: num('wc-cd', 1.0),
+      wetService: !!document.getElementById('wc-wet')?.checked,
+      P_dl_kips: num('wc-pdead', 0),
+      P_ll_kips: num('wc-plive', 0),
+      P_uplift_kips: num('wc-uplift', 0)
+    };
+  }
+
+  autoOptimizeWoodColumn() {
+    const inputs = this.readWoodColumnInputs();
+    const opt = findLightestWoodColumn(inputs);
+    if (opt.found) {
+      document.getElementById('wc-size').value = opt.size.name;
+      this.updateWoodColumnControls();
+      if (opt.numPlies > 1) document.getElementById('wc-plies').value = String(opt.numPlies);
+      document.getElementById('wc-grade').value = opt.gradeName;
+      alert(`✨ Lightest Passing Post Found: ${opt.result.sectionName} ${opt.gradeName} (Utilization: ${(opt.result.capacityRatio * 100).toFixed(1)}%)`);
+      this.recalculate();
+      this.autoSaveActiveProject();
+    } else {
+      alert("⚠️ No passing size found in this column type. Try another type, a higher grade, or closer bracing.");
+    }
+  }
+
   autoOptimizeTimberBeam() {
     const family = document.getElementById('tb-family').value;
     const plyWidth = parseFloat(document.getElementById('tb-ply-width').value) || 1.5;
@@ -2113,6 +2302,9 @@ class StructuralApp {
         break;
       case 'steel-column':
         this.runSteelColumn();
+        break;
+      case 'wood-column':
+        this.runWoodColumn();
         break;
       case 'footing':
         this.runFooting();
@@ -2254,6 +2446,49 @@ class StructuralApp {
 
     this.renderMetrics(metrics);
     this.renderer.renderColumnAnalysis(res);
+  }
+
+  runWoodColumn() {
+    const transferContainer = document.getElementById('transferReactionContainer');
+    if (transferContainer) transferContainer.style.display = 'none';
+    const transferColumnContainer = document.getElementById('transferColumnContainer');
+    if (transferColumnContainer) transferColumnContainer.style.display = 'flex';
+
+    const res = analyzeWoodColumn(this.readWoodColumnInputs());
+    this.lastResult = res;
+    this.updateStatus(res.isPass, res.capacityRatio * 100);
+
+    const f1 = (x) => x.toFixed(2).replace(/\.?0+$/, '');
+    const axisTxt = (n) => n === 1 ? `across ${f1(res.dim1)}"` : `across ${f1(res.dim2)}"`;
+    const factors = [`CD ${res.CD}`, res.CF !== 1 ? `CF ${res.CF}` : null, res.wetService ? `CM ${res.CM_Fc}` : null, res.Kf !== 1 ? `Kf ${res.Kf}` : null].filter(Boolean).join(' | ');
+
+    const metrics = [
+      { label: "Column Section & Grade", val: res.sectionName, sub: `${res.gradeName} | ${f1(res.dim1)}" × ${f1(res.dim2)}" | A = ${res.Area.toFixed(2)} in\u00B2` },
+      { label: "Applied Axial Load P", val: `${res.P_applied.toFixed(2)} kips`, sub: `DL: ${res.P_dl.toFixed(2)}k | LL: ${res.P_ll.toFixed(2)}k | fc = ${res.fc_psi.toFixed(0)} psi` },
+      { label: "Allowable Axial Load P'", val: `${res.P_allowable_kips.toFixed(2)} kips`, sub: `Fc' = ${res.FcPrime_psi.toFixed(0)} psi (${res.passCompression ? 'Pass' : 'FAIL'}) | Utilization ${(res.capacityRatio * 100).toFixed(1)}%` },
+      { label: "Column Stability Cp", val: res.Cp.toFixed(3), sub: `Governs buckling ${axisTxt(res.controllingAxis)} | Fc* = ${res.FcStar_psi.toFixed(0)} psi (${factors})` },
+      { label: "Slenderness le/d", val: `${res.KLr_max.toFixed(1)}`, sub: `${res.ratio1.toFixed(1)} ${axisTxt(1)} | ${res.ratio2.toFixed(1)} ${axisTxt(2)} | Limit 50 (${res.passSlenderness ? 'Pass' : 'FAIL'})` }
+    ];
+
+    if (res.family === 'builtup') {
+      metrics.push({ label: "Built-Up Fastening (NDS 15.3)", val: res.connection === 'bolted' ? 'Bolted, Kf = 0.75' : 'Nailed, Kf = 0.6', sub: `Fasten plies per NDS ${res.connection === 'bolted' ? '15.3.4' : '15.3.3'} spacing & edge distance requirements` });
+    } else if (res.family === 'lvl') {
+      metrics.push({ label: "Multi-Ply LVL Fastening", val: res.connection === 'bolted' ? 'Bolted, Kf = 0.75' : 'Nailed, Kf = 0.6', sub: `NDS 15.3 method applied to LVL plies — confirm fastening schedule with the LVL manufacturer` });
+    }
+
+    if (res.wetNotAllowed) {
+      metrics.unshift({ label: "⚠️ Not Rated for Wet Service", val: "Use Treated Product / Sawn Post", sub: res.wetNote });
+    }
+    if (res.isNetTension) {
+      metrics.unshift({ label: "🌪️ Net Wind Uplift (W − 0.6D)", val: `${res.P_net_tension_kips.toFixed(2)} kips UPLIFT`, sub: `Hold-down / post base connector required to resist tension` });
+    }
+
+    this.renderMetrics(metrics);
+    this.renderer.renderColumnAnalysis({
+      ...res,
+      slendernessText: `Slenderness le/d = ${res.KLr_max.toFixed(1)}`,
+      bucklingText: `Euler FcE x A = ${res.P_cr_kips.toFixed(1)} kips`
+    });
   }
 
   runFooting() {

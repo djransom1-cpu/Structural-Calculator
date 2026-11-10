@@ -216,6 +216,7 @@
               <select id="newProjModule" class="form-control">
                 <option value="steel-beam">🌉 Steel Beam Analysis</option>
                 <option value="steel-column">🏛️ Steel Column & Base Plate</option>
+                <option value="wood-column">🪵 Wood Column / Post</option>
                 <option value="footing">🧱 Concrete Spread Footing</option>
                 <option value="retaining">📐 Retaining Wall</option>
                 <option value="timber">🪵 Timber Framing &amp; Engineered Wood</option>
@@ -347,6 +348,9 @@
     </button>
     <button class="nav-tab" data-module="steel-column">
       <span class="tab-icon">🏛️</span> Steel Column & Base Plate
+    </button>
+    <button class="nav-tab" data-module="wood-column">
+      <span class="tab-icon">🪵</span> Wood Column / Post
     </button>
     <button class="nav-tab" data-module="footing">
       <span class="tab-icon">🧱</span> Concrete Footing
@@ -711,6 +715,104 @@
             </div>
           </div>
 
+        </div>
+
+        <!-- WOOD COLUMN / POST MODULE (NDS 2018 3.7 & 15.3) -->
+        <div id="mod-wood-column" class="module-content">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.25rem;">
+            <h2 class="module-title" style="margin:0;">Wood Column &amp; Post</h2>
+            <button id="optiWoodColBtn" class="btn btn-primary" style="padding:0.35rem 0.65rem; font-size:0.8rem; background:#10b981;">🔍 Find Lightest Post</button>
+          </div>
+          <p class="module-desc">NDS 2018 column stability (Cp), built-up columns (NDS 15.3), sawn posts, LVL, PSL &amp; glulam. ASD.</p>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="wc-family">1. Column Type</label>
+              <select id="wc-family" class="form-control"></select>
+            </div>
+            <div class="form-group">
+              <label for="wc-size" id="wc-size-label">2. Size</label>
+              <select id="wc-size" class="form-control"></select>
+            </div>
+          </div>
+
+          <div class="form-row" id="wc-group-plies" style="display:none;">
+            <div class="form-group">
+              <label for="wc-plies">Number of Plies</label>
+              <select id="wc-plies" class="form-control"></select>
+            </div>
+            <div class="form-group" id="wc-group-connection">
+              <label for="wc-connection">Ply Fastening (NDS 15.3)</label>
+              <select id="wc-connection" class="form-control">
+                <option value="nailed">Nailed (Kf = 0.6)</option>
+                <option value="bolted">Bolted (Kf = 0.75)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group" style="grid-column: span 2;">
+              <label for="wc-grade">3. Species &amp; Grade</label>
+              <select id="wc-grade" class="form-control"></select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="wc-length">Unbraced Height (L) (ft)</label>
+              <input type="number" id="wc-length" class="form-control" value="8" step="0.5" min="1">
+            </div>
+            <div class="form-group">
+              <label for="wc-length-weak">Weak-Axis Unbraced (ft)</label>
+              <input type="number" id="wc-length-weak" class="form-control" value="" step="0.5" min="0" placeholder="Blank = same as L">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="wc-k">End Fixity (Ke)</label>
+              <select id="wc-k" class="form-control">
+                <option value="1.0">1.0 (Pinned-Pinned)</option>
+                <option value="0.8">0.8 (Fixed-Pinned)</option>
+                <option value="0.65">0.65 (Fixed-Fixed)</option>
+                <option value="2.1">2.1 (Cantilever Fixed-Free)</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="wc-cd">Load Duration (CD)</label>
+              <select id="wc-cd" class="form-control">
+                <option value="0.9">0.9 (Dead Load Only)</option>
+                <option value="1.0" selected>1.0 (Floor / Occupancy Live)</option>
+                <option value="1.15">1.15 (Snow)</option>
+                <option value="1.25">1.25 (Construction / Roof Live)</option>
+                <option value="1.6">1.6 (Wind / Seismic)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group" style="display:flex; align-items:center;">
+            <label style="display:flex; align-items:center; gap:0.5rem; cursor:pointer;">
+              <input type="checkbox" id="wc-wet"> Wet Service / Exterior Exposure (CM)
+            </label>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="wc-pdead">Dead Load P<sub>D</sub> (kips)</label>
+              <input type="number" id="wc-pdead" class="form-control" value="3.0" step="0.5" min="0">
+            </div>
+            <div class="form-group">
+              <label for="wc-plive">Live Load P<sub>L</sub> (kips)</label>
+              <input type="number" id="wc-plive" class="form-control" value="6.0" step="0.5" min="0">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="wc-uplift" style="color:var(--fail-color); font-weight:600;">🌪️ Wind Uplift P<sub>uplift</sub> (kips)</label>
+              <input type="number" id="wc-uplift" class="form-control" value="0.0" step="0.5" min="0" placeholder="e.g. 2.0 kips">
+            </div>
+          </div>
         </div>
 
         <!-- CONCRETE FOOTING MODULE WITH WIND UPLIFT BALLAST CHECK -->

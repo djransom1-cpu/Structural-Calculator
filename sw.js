@@ -1,4 +1,4 @@
-const CACHE_NAME = 'structural-calc-v2';
+const CACHE_NAME = 'structural-calc-v3';
 const ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const ASSETS = [
   './js/concrete_engine.js',
   './js/retaining_engine.js',
   './js/timber_engine.js',
+  './js/wood_column_engine.js',
   './js/diagram_renderer.js',
   './manifest.json'
 ];

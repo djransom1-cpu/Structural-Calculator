@@ -187,8 +187,8 @@ export class StructuralDiagramRenderer {
     this.ctx.fillText(`Allowable: ${results.P_allowable_kips.toFixed(1)} kips`, cx + 15, yTop + 5);
 
     this.ctx.font = '11px sans-serif';
-    this.ctx.fillText(`Slenderness KL/r = ${results.KLr_max.toFixed(1)}`, cx - 120, yTop + colH / 2);
-    this.ctx.fillText(`Euler Buckling P_cr = ${results.P_cr_kips.toFixed(1)} kips`, cx - 140, yTop + colH / 2 + 18);
+    this.ctx.fillText(results.slendernessText || `Slenderness KL/r = ${results.KLr_max.toFixed(1)}`, cx - 120, yTop + colH / 2);
+    this.ctx.fillText(results.bucklingText || `Euler Buckling P_cr = ${results.P_cr_kips.toFixed(1)} kips`, cx - 140, yTop + colH / 2 + 18);
   }
 
   // 3. CONCRETE FOOTING DIAGRAM
