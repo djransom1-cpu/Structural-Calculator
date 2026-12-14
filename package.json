@@ -28,7 +28,7 @@
   "devDependencies": {
     "@capacitor/cli": "5.0.0",
     "@capacitor/core": "5.0.0",
-    "electron": "28.0.0",
+    "electron": "42.11.16",
     "electron-builder": "24.9.0"
   },
   "build": {
